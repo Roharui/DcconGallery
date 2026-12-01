@@ -1,0 +1,28 @@
+# Android and Gradle
+.gradle/
+.kotlin/
+/local.properties
+build/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+
+# Android Studio
+/.idea/
+*.iml
+
+# APK signing
+*.jks
+*.keystore
+*.p12
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local tooling and server data
+/.playwright-mcp/
+/server/.data/
+/server/.pm2/
+/server/photos/
