@@ -141,8 +141,16 @@ public final class ClipboardPhotos extends ContentProvider {
         }
         MatrixCursor cursor = new MatrixCursor(projection == null
                 ? new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE} : projection);
-        if (photo.isFile()) cursor.newRow().add(OpenableColumns.DISPLAY_NAME, photo.getName())
-                .add(OpenableColumns.SIZE, photo.length());
+        if (photo.isFile()) {
+            MatrixCursor.RowBuilder row = cursor.newRow();
+            for (String column : cursor.getColumnNames()) {
+                switch (column) {
+                    case OpenableColumns.DISPLAY_NAME -> row.add(photo.getName());
+                    case OpenableColumns.SIZE -> row.add(photo.length());
+                    default -> row.add(null);
+                }
+            }
+        }
         return cursor;
     }
 

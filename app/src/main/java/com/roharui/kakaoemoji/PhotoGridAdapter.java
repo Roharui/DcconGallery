@@ -14,6 +14,8 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.LruCache;
 import android.view.View;
@@ -35,14 +37,16 @@ import java.util.concurrent.Executors;
 final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
     private record Key(String path, long size, long modified) {}
 
-    private final GalleryActivity activity;
+    private final Context context;
+    private final int tileHeight;
+    private final int tileColor;
+    private final int stageColor;
+    private final boolean animateGifs;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     private final Set<CancellationSignal> pending = new HashSet<>();
-    private final LruCache<Key, Bitmap> cache = new LruCache<>(12 * 1024 * 1024) {
-        @Override protected int sizeOf(Key key, Bitmap image) {
-            return image.getAllocationByteCount();
-        }
-    };
+    private final LruCache<Key, Bitmap> cache;
+    private final boolean ownsCache;
     private List<PhotoFiles.Entry> entries = Collections.emptyList();
     private String selectedPath;
 
@@ -52,7 +56,35 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
     }
 
     PhotoGridAdapter(GalleryActivity activity) {
-        this.activity = activity;
+        this(activity, 126, GalleryActivity.WHITE, GalleryActivity.PALE, true);
+    }
+
+    PhotoGridAdapter(Context context, int tileHeight, int tileColor, int stageColor,
+                     boolean animateGifs) {
+        this(context, tileHeight, tileColor, stageColor, animateGifs, null);
+    }
+
+    private PhotoGridAdapter(Context context, int tileHeight, int tileColor, int stageColor,
+                             boolean animateGifs, LruCache<Key, Bitmap> sharedCache) {
+        ownsCache = sharedCache == null;
+        cache = ownsCache ? new LruCache<>(12 * 1024 * 1024) {
+            @Override protected int sizeOf(Key key, Bitmap image) {
+                return image.getAllocationByteCount();
+            }
+        } : sharedCache;
+        this.context = context;
+        this.tileHeight = tileHeight;
+        this.tileColor = tileColor;
+        this.stageColor = stageColor;
+        this.animateGifs = animateGifs;
+    }
+
+    PhotoGridAdapter preview() {
+        return new PhotoGridAdapter(context, tileHeight, tileColor, stageColor, false, cache);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
     void setEntries(List<PhotoFiles.Entry> entries) {
@@ -80,13 +112,13 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
         boolean loaded;
 
         Tile() {
-            super(activity);
+            super(context);
             setOrientation(VERTICAL);
-            setLayoutParams(new AbsListView.LayoutParams(-1, activity.dp(126)));
-            setPadding(activity.dp(3), activity.dp(3), activity.dp(3), activity.dp(3));
-            FrameLayout stage = new FrameLayout(activity);
-            stage.setBackgroundColor(GalleryActivity.PALE);
-            image = new ImageView(activity);
+            setLayoutParams(new AbsListView.LayoutParams(-1, dp(tileHeight)));
+            setPadding(dp(3), dp(3), dp(3), dp(3));
+            FrameLayout stage = new FrameLayout(context);
+            stage.setBackgroundColor(stageColor);
+            image = new ImageView(context);
             image.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             stage.addView(image, new FrameLayout.LayoutParams(-1, -1));
             addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -99,7 +131,7 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
             entry = item;
             loaded = false;
             boolean selected = item.path().equals(selectedPath);
-            setBackgroundColor(selected ? GalleryActivity.GREEN : GalleryActivity.WHITE);
+            setBackgroundColor(selected ? GalleryActivity.GREEN : tileColor);
             setSelected(selected);
             setContentDescription(item.name());
             image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -112,9 +144,10 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
             PhotoFiles.Entry item = entry;
             Key key = new Key(item.path(), item.size(), item.modified());
             Bitmap bitmap = cache.get(key);
+            boolean animate = animateGifs && "image/gif".equals(item.mime());
             if (bitmap != null) {
                 show(bitmap);
-                return;
+                if (!animate) return;
             }
             CancellationSignal task = new CancellationSignal();
             pending.add(task);
@@ -123,16 +156,16 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
                 Bitmap result = null;
                 Drawable animation = null;
                 try {
-                    if ("image/gif".equals(item.mime())) {
-                        animation = loadGif(activity, item.path(), activity.dp(192), task);
+                    if (animate) {
+                        animation = loadGif(context, item.path(), dp(192), task);
                     }
-                    if (animation == null) result = loadImage(activity, item.path(), activity.dp(192), task);
+                    if (animation == null && bitmap == null) result = loadImage(context, item.path(), dp(192), task);
                 } catch (IOException | OperationCanceledException ignored) {
                     // Keep the image placeholder if the thumbnail is unavailable.
                 }
                 Bitmap thumbnail = result;
                 Drawable gif = animation;
-                activity.runOnUiThread(() -> {
+                main.post(() -> {
                     pending.remove(task);
                     if (request == task) request = null;
                     if (task.isCanceled()) return;
@@ -208,6 +241,7 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
         return movie == null || movie.width() <= 0 || movie.height() <= 0 ? null : new GifMovie(movie);
     }
 
+    @android.annotation.TargetApi(28)
     private static void setThumbnailSize(ImageDecoder decoder, ImageDecoder.ImageInfo info, int maxSide) {
         int width = info.getSize().getWidth();
         int height = info.getSize().getHeight();
@@ -251,8 +285,8 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    private static Bitmap loadImage(Context context, String path, int maxSide,
-                                    CancellationSignal cancellation) throws IOException {
+    static Bitmap loadImage(Context context, String path, int maxSide,
+                            CancellationSignal cancellation) throws IOException {
         File file = new PhotoFiles(context).image(path);
         cancellation.throwIfCanceled();
         if (Build.VERSION.SDK_INT >= 28) {
@@ -283,6 +317,6 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
     @Override public void close() {
         cancelPending();
         workers.shutdownNow();
-        cache.evictAll();
+        if (ownsCache) cache.evictAll();
     }
 }

@@ -1,5 +1,9 @@
 package com.roharui.kakaoemoji;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.text.Html;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -12,8 +16,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.function.IntConsumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -21,6 +28,83 @@ import org.json.JSONObject;
 
 final class DcconDownload {
     private static final String SITE = "https://dccon.dcinside.com/";
+
+    private static final Pattern NO_RESULTS = Pattern.compile(
+            "(?i)<div\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bdccon_search_none\\b");
+    private static final Pattern SEARCH_COUNT = Pattern.compile(
+            "(?i)<span\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bsearch_num\\b");
+    private static final Pattern RESULT_LIST = Pattern.compile(
+            "(?is)<ul\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bdccon_shop_list\\b[^'\"]*['\"][^>]*>(.*?)</ul>");
+    private static final Pattern RESULT = Pattern.compile(
+            "(?is)<li\\b[^>]*\\bpackage_idx\\s*=\\s*['\"]([1-9][0-9]{0,11})['\"][^>]*>(.*?)</li>");
+    private static final Pattern TITLE = Pattern.compile(
+            "(?is)<strong\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bdcon_name\\b[^'\"]*['\"][^>]*>(.*?)</strong>");
+    private static final Pattern SELLER = Pattern.compile(
+            "(?is)<span\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bdcon_seller\\b[^'\"]*['\"][^>]*>(.*?)</span>");
+
+    private static final Pattern THUMBNAIL = Pattern.compile(
+            "(?is)<img\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bthumb_img\\b[^'\"]*['\"][^>]*\\bsrc\\s*=\\s*['\"]([^'\"]+)['\"]");
+
+    record Result(String id, String title, String seller, String thumbnail) {}
+    record SearchPage(List<Result> results, boolean hasMore) {}
+
+    static SearchPage search(String query, int page) throws IOException {
+        String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
+        byte[] response = request(SITE + "new/" + page + "/title/" + encoded, null, 1024 * 1024);
+        return parseSearch(new String(response, StandardCharsets.UTF_8), page);
+    }
+
+    private static SearchPage parseSearch(String html, int page) throws IOException {
+        // A no-results response also contains an unrelated popular-pack list.
+        if (NO_RESULTS.matcher(html).find()) return new SearchPage(Collections.emptyList(), false);
+
+        Matcher list = RESULT_LIST.matcher(html);
+        if (!SEARCH_COUNT.matcher(html).find() || !list.find()) throw new IOException("디시콘 검색 목록을 읽을 수 없습니다.");
+        Matcher row = RESULT.matcher(list.group(1));
+        List<Result> results = new ArrayList<>();
+        while (row.find()) {
+            String body = row.group(2);
+            String title = text(TITLE, body);
+            if (!title.isEmpty()) results.add(new Result(row.group(1), title, text(SELLER, body), text(THUMBNAIL, body)));
+        }
+        if (results.isEmpty()) throw new IOException("디시콘 검색 목록을 읽을 수 없습니다.");
+        return new SearchPage(results, html.contains("/new/" + (page + 1) + "/title/"));
+    }
+
+    private static String text(Pattern pattern, String body) {
+        Matcher field = pattern.matcher(body);
+        return field.find() ? Html.fromHtml(field.group(1), Html.FROM_HTML_MODE_COMPACT)
+                .toString().trim() : "";
+    }
+
+    static Bitmap thumbnail(String address) throws IOException {
+        URI uri;
+        try {
+            uri = URI.create(address);
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || !"dcimg5.dcinside.com".equalsIgnoreCase(uri.getHost())
+                || uri.getUserInfo() != null || uri.getPort() != -1 || !"/dccon.php".equals(uri.getPath())) {
+            return null;
+        }
+        byte[] bytes = request(address, null, 2 * 1024 * 1024);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null;
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = 1;
+        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 144) {
+            options.inSampleSize *= 2;
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+    }
+
+    static synchronized boolean remove(PhotoFiles files, String id) throws IOException {
+        if (!valid(id)) throw new IOException("디시콘 묶음 번호가 올바르지 않습니다.");
+        return files.deletePack(id);
+    }
 
     static String packageId(String value) throws IOException {
         if (valid(value)) return value;

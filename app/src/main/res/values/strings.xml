@@ -1,4 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">디시콘 보관함</string>
+    <string name="keyboard_gallery_title">키보드 이미지 보관함</string>
+    <string name="keyboard_gallery_access_description">화면 키보드 위치와 현재 입력란의 포커스 및 보안 상태를 확인해 보관함 버튼을 표시합니다. 사용자가 선택한 이미지만 클립보드에 복사하며, 허용한 앱에서 붙여넣기를 시도합니다. 입력한 텍스트를 읽거나 저장하거나 전송하지 않습니다.</string>
+    <string name="keyboard_gallery_return">키보드로 돌아가기</string>
+    <string name="keyboard_gallery_sharing">이미지 공유</string>
+    <string name="keyboard_gallery_app_picker_heading">%1$s\n%2$s</string>
+    <string name="keyboard_gallery_controls_hint">플로팅 버튼을 끌어 위치를 옮길 수 있습니다. 복사한 이미지는 입력란에서 직접 붙여넣을 수 있습니다. 이미지를 길게 누르면 시스템 공유 메뉴가 열립니다.</string>
+    <string name="dccon_install">디시콘 설치</string>
+    <string name="dccon_install_link">링크로 설치</string>
+    <string name="dccon_search_hint">디시콘 이름</string>
+    <string name="dccon_search_initial">디시콘 이름으로 검색하세요.</string>
+    <string name="dccon_search_loading">디시콘 검색 중…</string>
+    <string name="dccon_search_empty">검색 결과가 없습니다.</string>
+    <string name="dccon_search_retry">검색을 다시 시도해 주세요.</string>
+    <string name="dccon_search_failed">디시콘을 검색할 수 없습니다.</string>
+    <string name="favorites_reset">즐겨찾기 기록 초기화</string>
+    <string name="dccon_manage">디시콘 관리</string>
+    <string name="dccon_manage_empty">설치된 디시콘이 없습니다.</string>
+    <string name="dccon_manage_load_failed">설치한 디시콘을 불러올 수 없습니다.</string>
+    <string name="dccon_delete">삭제</string>
+    <string name="dccon_delete_named">%1$s 삭제</string>
+    <string name="dccon_delete_confirm">‘%1$s’ 묶음과 저장된 이미지를 삭제할까요?</string>
+    <string name="dccon_delete_cleanup_failed">묶음을 삭제했지만 일부 파일을 정리할 수 없습니다.</string>
+    <string name="dccon_delete_failed">디시콘 묶음을 삭제할 수 없습니다.</string>
+    <string name="dccon_download_named">%1$s 다운로드</string>
+    <string name="dccon_download_installed">%1$s 설치됨</string>
+    <string name="dccon_download_queued">다운로드 대기 중</string>
+    <string name="dccon_download_starting">묶음 정보 불러오는 중…</string>
+    <string name="dccon_download_count">%1$d장 다운로드 중</string>
+    <string name="dccon_download_failed">디시콘을 저장할 수 없습니다.</string>
+    <string name="dccon_order_hint">묶음 행을 길게 누른 뒤 드래그해 순서를 바꾸세요.</string>
+    <string name="dccon_order_failed">탭 순서를 저장할 수 없습니다.</string>
 </resources>
