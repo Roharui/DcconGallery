@@ -1,14 +1,13 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -32,7 +31,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.ListView;
@@ -53,12 +51,6 @@ import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 public final class GalleryActivity extends Activity {
-    static final int INK = 0xff192d24;
-    static final int MUTED = 0xff52665d;
-    static final int GREEN = 0xff315f51;
-    static final int SURFACE = 0xfff4f6f0;
-    static final int PALE = 0xffe4ece1;
-    static final int WHITE = 0xfffdfefb;
 
     private record FolderView(String path, List<PhotoFiles.Entry> listing,
                               List<PhotoFiles.Entry> tabs, List<PhotoFiles.Entry> images,
@@ -100,10 +92,12 @@ public final class GalleryActivity extends Activity {
         }
     };
     private int copyRequest;
+    private Future<?> pendingCopy;
+    private AppTheme.Palette palette;
     private LinearLayout screen;
     private FrameLayout floatingMenu;
     private TabSwipeLayout content;
-    private LinearLayout folderRows;
+    private FolderTabBar folderTabs;
     private PhotoGridAdapter photos;
     private GridView grid;
     private PhotoFiles.Entry firstImage;
@@ -111,6 +105,8 @@ public final class GalleryActivity extends Activity {
     private int generation;
 
     @Override public void onCreate(Bundle state) {
+        palette = AppTheme.colors(this);
+        setTheme(palette.style());
         super.onCreate(state);
         if (state != null) folder = state.getString("folder", "");
         createScreen();
@@ -127,7 +123,7 @@ public final class GalleryActivity extends Activity {
 
     private void createScreen() {
         screen = column();
-        screen.setBackgroundColor(SURFACE);
+        screen.setBackgroundColor(palette.surface());
         FrameLayout root = new FrameLayout(this);
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         floatingMenu = new FrameLayout(this);
@@ -170,14 +166,14 @@ public final class GalleryActivity extends Activity {
             });
             screen.requestApplyInsets();
         } else {
-            getWindow().setStatusBarColor(SURFACE);
-            getWindow().setNavigationBarColor(SURFACE);
             screen.setPadding(dp(20), dp(16), dp(20), dp(12));
         }
-        folderRows = column();
-        screen.addView(folderRows);
-        photos = new PhotoGridAdapter(this);
-        content = new TabSwipeLayout(this, this::browse, this::createGrid, photos, INK);
+        palette.applySystemBars(getWindow());
+        folderTabs = new FolderTabBar(this, this::createFolderTab);
+        folderTabs.setBottomSpacing(dp(8));
+        screen.addView(folderTabs);
+        photos = new PhotoGridAdapter(this, 126, palette, true);
+        content = new TabSwipeLayout(this, this::browse, this::createGrid, photos, palette.ink());
         screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         grid = createGrid();
         grid.setAdapter(photos);
@@ -206,7 +202,7 @@ public final class GalleryActivity extends Activity {
         ImageButton install = new ImageButton(this);
         install.setImageResource(R.drawable.ic_download);
         install.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x40ffffff), background(GREEN, 28), null));
+                android.content.res.ColorStateList.valueOf(0x40ffffff), background(palette.accent(), 28), null));
         install.setElevation(dp(5));
         String title = getString(R.string.dccon_install);
         install.setContentDescription(title);
@@ -228,8 +224,8 @@ public final class GalleryActivity extends Activity {
         actions.setClipChildren(false);
         addFloatingAction(actions, R.drawable.ic_manage, R.string.dccon_manage, this::showDcconManagement);
         addFloatingAction(actions, R.drawable.ic_reset, R.string.favorites_reset, this::confirmResetFavorites);
-        addFloatingAction(actions, R.drawable.ic_settings, R.string.keyboard_gallery_title,
-                () -> KeyboardGallerySettings.show(this));
+        addFloatingAction(actions, R.drawable.ic_settings, R.string.settings_title,
+                () -> startActivity(new Intent(this, SettingsActivity.class)));
         return actions;
     }
 
@@ -245,10 +241,10 @@ public final class GalleryActivity extends Activity {
         placement.topMargin = dp(10);
         actions.addView(shortcut, placement);
 
-        TextView caption = label(name, 13, INK, true);
+        TextView caption = label(name, 13, palette.ink(), true);
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(dp(12), dp(6), dp(12), dp(6));
-        caption.setBackground(background(WHITE, 12));
+        caption.setBackground(background(palette.card(), 12));
         caption.setElevation(dp(2));
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         caption.setOnClickListener(open);
@@ -259,11 +255,11 @@ public final class GalleryActivity extends Activity {
 
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
-        button.setColorFilter(GREEN);
+        button.setColorFilter(palette.accentText());
         button.setScaleType(ImageView.ScaleType.CENTER);
         button.setContentDescription(name);
         button.setBackground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x24315f51), background(PALE, 22), null));
+                android.content.res.ColorStateList.valueOf(palette.ripple()), background(palette.pale(), 22), null));
         button.setElevation(dp(3));
         button.setOnClickListener(open);
         shortcut.addView(button, new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -376,10 +372,7 @@ public final class GalleryActivity extends Activity {
     }
 
     private void updateFolderTabs(FolderView view, boolean keepScroll) {
-        View oldScroller = folderRows.getChildAt(0);
-        int scroll = keepScroll && oldScroller != null ? oldScroller.getScrollX() : -1;
-        folderRows.removeAllViews();
-        addFolderRow(view.tabs(), view.path(), scroll);
+        folderTabs.bind(view.tabs(), view.path(), !keepScroll);
         content.setTabs(view.tabs(), view.path(), view.neighbors());
         installedPacks.clear();
         for (PhotoFiles.Entry entry : view.tabs()) {
@@ -393,39 +386,24 @@ public final class GalleryActivity extends Activity {
                 .collect(Collectors.toList());
     }
 
-    private void addFolderRow(List<PhotoFiles.Entry> folders, String active, int previousScroll) {
-        if (folders.isEmpty()) return;
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
-        LinearLayout tabs = row();
-        tabs.setPadding(0, 0, 0, dp(8));
-        View selectedTab = null;
-        for (PhotoFiles.Entry entry : folders) {
-            boolean isActive = entry.path().equals(active);
-            boolean favorite = PhotoFiles.FAVORITES.equals(entry.path());
-            Button tab = button(favorite ? "⭐" : entry.name(), isActive);
-            if (favorite) {
-                tab.setContentDescription(entry.name());
-                tab.setPadding(0, 0, 0, 0);
-            }
-            tab.setSingleLine(true);
-            tab.setEllipsize(TextUtils.TruncateAt.END);
-            tab.setMaxWidth(dp(200));
-            tab.setSelected(isActive);
-            tab.setOnClickListener(view -> browse(entry.path()));
-            LinearLayout.LayoutParams width = new LinearLayout.LayoutParams(favorite ? dp(44) : -2, -2);
-            width.rightMargin = dp(8);
-            tabs.addView(tab, width);
-            if (isActive) selectedTab = tab;
-        }
-        scroller.addView(tabs);
-        folderRows.addView(scroller);
-        if (previousScroll >= 0) {
-            scroller.post(() -> scroller.scrollTo(previousScroll, 0));
-        } else if (selectedTab != null) {
-            View tab = selectedTab;
-            scroller.post(() -> scroller.scrollTo(tab.getLeft(), 0));
-        }
+    private Button createFolderTab(PhotoFiles.Entry entry) {
+        boolean favorite = PhotoFiles.FAVORITES.equals(entry.path());
+        Button tab = button(favorite ? "⭐" : entry.name(), false);
+        GradientDrawable background = background(palette.pale(), 14);
+        background.setColor(FolderTabBar.colors(palette.accent(), palette.pale()));
+        tab.setBackground(new android.graphics.drawable.RippleDrawable(
+                FolderTabBar.colors(0x40ffffff, palette.ripple()), background, null));
+        tab.setTextColor(FolderTabBar.colors(AppTheme.ON_ACCENT, palette.accentText()));
+        tab.setPadding(favorite ? 0 : dp(12), 0, favorite ? 0 : dp(12), 0);
+        if (favorite) tab.setContentDescription(entry.name());
+        tab.setSingleLine(true);
+        tab.setEllipsize(TextUtils.TruncateAt.END);
+        tab.setMaxWidth(dp(200));
+        tab.setOnClickListener(view -> browse(entry.path()));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(favorite ? dp(44) : -2, -2);
+        size.setMarginEnd(dp(8));
+        tab.setLayoutParams(size);
+        return tab;
     }
 
     private void showEmptyFolder(List<PhotoFiles.Entry> listing) {
@@ -451,11 +429,11 @@ public final class GalleryActivity extends Activity {
             size.bottomMargin = dp(16);
             box.addView(progress, size);
         }
-        TextView headline = label(title, 19, INK, true);
+        TextView headline = label(title, 19, palette.ink(), true);
         headline.setGravity(Gravity.CENTER);
         box.addView(headline);
         if (explanation != null) {
-            TextView description = label(explanation, 14, MUTED, false);
+            TextView description = label(explanation, 14, palette.muted(), false);
             description.setGravity(Gravity.CENTER);
             description.setPadding(0, dp(10), 0, 0);
             box.addView(description);
@@ -487,30 +465,30 @@ public final class GalleryActivity extends Activity {
 
     private void copyImage(PhotoFiles.Entry first, PhotoFiles.Entry entry) {
         int request = ++copyRequest;
-        if (first == null) {
-            publishCopy(null, entry, ClipboardPhotos.original(this, entry));
-            return;
-        }
-        combinations.execute(() -> {
+        int size = new KeyboardGallerySettings(this).pasteImageSize();
+        if (pendingCopy != null) pendingCopy.cancel(true);
+        pendingCopy = combinations.submit(() -> {
             try {
-                Uri uri = ClipboardPhotos.copyPair(this, first, entry);
+                ClipboardPhotos.Image image = ClipboardPhotos.prepare(this, first, entry, size);
                 runOnUiThread(() -> {
-                    if (!isDestroyed() && request == copyRequest) publishCopy(first, entry, uri);
+                    if (!isDestroyed() && request == copyRequest) publishCopy(first, entry, image);
                 });
-            } catch (IOException error) {
-                android.util.Log.w("Dccon", "Could not combine images", error);
+            } catch (IOException | RuntimeException error) {
+                if (Thread.currentThread().isInterrupted()) return;
+                android.util.Log.w("Dccon", "Could not prepare clipboard image", error);
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && request == copyRequest) showError(getString(R.string.clipboard_image_failed));
+                });
             }
         });
     }
 
-    private void publishCopy(PhotoFiles.Entry first, PhotoFiles.Entry entry, Uri uri) {
+    private void publishCopy(PhotoFiles.Entry first, PhotoFiles.Entry entry, ClipboardPhotos.Image image) {
         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
         try {
-            clipboard.setPrimaryClip(new ClipData(first == null ? entry.name() : "합친 디시콘",
-                    new String[] {first == null ? entry.mime() : uri.getLastPathSegment().endsWith(".webp") ? "image/webp" : "image/png"}, new ClipData.Item(uri)));
+            clipboard.setPrimaryClip(image.clip(first == null ? entry.name() : getString(R.string.clipboard_image_pair)));
         } catch (SecurityException | IllegalArgumentException | IllegalStateException error) {
-            if (first == null) showError("사진을 복사할 수 없습니다.");
-            else android.util.Log.w("Dccon", "Could not copy combined image", error);
+            showError("사진을 복사할 수 없습니다.");
             return;
         }
         int request = generation;
@@ -519,8 +497,7 @@ public final class GalleryActivity extends Activity {
         commands.execute(() -> {
             try {
                 PhotoFiles files = new PhotoFiles(this);
-                files.recordTap(entry.path());
-                if (first != null) files.recordTap(first.path());
+                files.recordTap(entry.path(), first == null ? null : first.path());
                 if (favorites || favoritePreview) {
                     List<PhotoFiles.Entry> ranked = files.list(PhotoFiles.FAVORITES);
                     runOnUiThread(() -> {
@@ -564,7 +541,7 @@ public final class GalleryActivity extends Activity {
         private final View dropLine = new View(GalleryActivity.this);
         private final PackDragList list = new PackDragList(GalleryActivity.this, dropLine,
                 this::applyDrop, this::finishDrag);
-        private final TextView empty = label("설치된 디시콘 불러오는 중…", 14, MUTED, false);
+        private final TextView empty = label("설치된 디시콘 불러오는 중…", 14, palette.muted(), false);
         private final Set<String> deleting = new HashSet<>();
         private final ExecutorService covers = Executors.newFixedThreadPool(2);
         private final LruCache<String, Bitmap> coverCache = new LruCache<>(32);
@@ -586,7 +563,7 @@ public final class GalleryActivity extends Activity {
             empty.setGravity(Gravity.CENTER);
             pane.addView(empty, new FrameLayout.LayoutParams(-1, -1));
             pane.addView(list, new FrameLayout.LayoutParams(-1, -1));
-            dropLine.setBackgroundColor(GREEN);
+            dropLine.setBackgroundColor(palette.accent());
             dropLine.setVisibility(View.INVISIBLE);
             dropLine.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             pane.addView(dropLine, new FrameLayout.LayoutParams(-1, dp(2), Gravity.TOP));
@@ -595,7 +572,7 @@ public final class GalleryActivity extends Activity {
             int height = Math.min(dp(360), getResources().getDisplayMetrics().heightPixels / 2);
             LinearLayout form = column();
             form.setPadding(dp(22), 0, dp(22), 0);
-            TextView hint = label(getString(R.string.dccon_order_hint), 13, MUTED, false);
+            TextView hint = label(getString(R.string.dccon_order_hint), 13, palette.muted(), false);
             hint.setPadding(0, 0, 0, dp(8));
             form.addView(hint);
             form.addView(pane, new LinearLayout.LayoutParams(-1, height, 1));
@@ -696,9 +673,9 @@ public final class GalleryActivity extends Activity {
             ImageButton control = new ImageButton(GalleryActivity.this);
             control.setImageResource(icon);
             control.setScaleType(ImageView.ScaleType.CENTER);
-            control.setColorFilter(GREEN);
+            control.setColorFilter(palette.accentText());
             control.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x24315f51), background(backgroundColor, 12), null));
+                    android.content.res.ColorStateList.valueOf(palette.ripple()), background(backgroundColor, 12), null));
             return control;
         }
 
@@ -715,16 +692,16 @@ public final class GalleryActivity extends Activity {
                 setGravity(Gravity.CENTER_VERTICAL);
                 setMinimumHeight(dp(58));
                 setBackground(new android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(0x24315f51), null, background(WHITE, 10)));
+                        android.content.res.ColorStateList.valueOf(palette.ripple()), null, background(palette.card(), 10)));
 
                 cover = new ImageView(GalleryActivity.this);
                 cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                cover.setBackground(background(PALE, 8));
+                cover.setBackground(background(palette.pale(), 8));
                 cover.setImageResource(R.drawable.ic_image);
                 cover.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
                 addView(cover, new LayoutParams(dp(44), dp(44)));
 
-                name = label("", 16, INK, true);
+                name = label("", 16, palette.ink(), true);
                 name.setMinHeight(dp(54));
                 name.setGravity(Gravity.CENTER_VERTICAL);
                 name.setMaxLines(2);
@@ -733,7 +710,7 @@ public final class GalleryActivity extends Activity {
                 nameSize.setMarginStart(dp(10));
                 addView(name, nameSize);
 
-                delete = iconButton(R.drawable.ic_delete, PALE);
+                delete = iconButton(R.drawable.ic_delete, palette.pale());
                 LayoutParams size = new LayoutParams(dp(44), dp(44));
                 size.setMarginStart(dp(8));
                 addView(delete, size);
@@ -806,7 +783,7 @@ public final class GalleryActivity extends Activity {
     private final class DcconSearch {
         private final LinearLayout form = column();
         private final EditText query = new EditText(GalleryActivity.this);
-        private final TextView status = label("", 13, MUTED, false);
+        private final TextView status = label("", 13, palette.muted(), false);
         private final Button more = button("더 보기", false);
         private final ListView list = new ListView(GalleryActivity.this);
         private final Set<String> shown = new HashSet<>();
@@ -968,29 +945,29 @@ public final class GalleryActivity extends Activity {
                 preview = new ImageView(GalleryActivity.this);
                 preview.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
                 preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                preview.setBackground(background(PALE, 8));
+                preview.setBackground(background(palette.pale(), 8));
                 addView(preview, new LayoutParams(dp(48), dp(48)));
                 LinearLayout labels = column();
                 LayoutParams labelsSize = new LayoutParams(0, -2, 1);
                 labelsSize.setMarginStart(dp(12));
                 addView(labels, labelsSize);
-                title = label("", 15, INK, true);
+                title = label("", 15, palette.ink(), true);
                 title.setMaxLines(2);
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 labels.addView(title);
-                seller = label("", 12, MUTED, false);
+                seller = label("", 12, palette.muted(), false);
                 seller.setSingleLine(true);
                 seller.setEllipsize(TextUtils.TruncateAt.END);
                 labels.addView(seller);
-                downloadStatus = label("", 12, MUTED, false);
+                downloadStatus = label("", 12, palette.muted(), false);
                 downloadStatus.setVisibility(GONE);
                 labels.addView(downloadStatus);
 
                 download = new ImageButton(GalleryActivity.this);
-                download.setColorFilter(GREEN);
+                download.setColorFilter(palette.accentText());
                 download.setScaleType(ImageView.ScaleType.CENTER);
                 download.setBackground(new android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(0x24315f51), background(PALE, 12), null));
+                        android.content.res.ColorStateList.valueOf(palette.ripple()), background(palette.pale(), 12), null));
                 download.setOnClickListener(view -> downloads.enqueue(boundId));
                 LayoutParams downloadSize = new LayoutParams(dp(44), dp(44));
                 downloadSize.setMarginStart(dp(8));
@@ -1069,7 +1046,7 @@ public final class GalleryActivity extends Activity {
     }
 
     private EditText field(LinearLayout form, String title, String value, int type) {
-        TextView label = label(title, 13, MUTED, true);
+        TextView label = label(title, 13, palette.muted(), true);
         label.setPadding(0, dp(9), 0, 0);
         form.addView(label);
         EditText input = new EditText(this);
@@ -1119,16 +1096,16 @@ public final class GalleryActivity extends Activity {
     private Button button(String text, boolean primary) {
         Button button = new Button(this);
         button.setAllCaps(false);
-        button.setTextColor(primary ? WHITE : GREEN);
+        button.setTextColor(primary ? AppTheme.ON_ACCENT : palette.accentText());
         button.setTextSize(13);
         button.setText(text);
         button.setMinHeight(dp(44));
         button.setMinimumWidth(0);
         button.setPadding(dp(12), 0, dp(12), 0);
         android.content.res.ColorStateList ripple = android.content.res.ColorStateList
-                .valueOf(primary ? 0x40ffffff : 0x24315f51);
+                .valueOf(primary ? 0x40ffffff : palette.ripple());
         button.setBackground(new android.graphics.drawable.RippleDrawable(ripple,
-                background(primary ? GREEN : PALE, 14), null));
+                background(primary ? palette.accent() : palette.pale(), 14), null));
         return button;
     }
 
@@ -1164,6 +1141,11 @@ public final class GalleryActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visible = true;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (palette != AppTheme.colors(this)) recreate();
     }
 
     @Override protected void onStop() {

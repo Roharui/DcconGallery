@@ -45,19 +45,19 @@ jobs:
           : "${ANDROID_KEY_ALIAS:?Configure ANDROID_KEY_ALIAS}"
           : "${ANDROID_KEY_PASSWORD:?Configure ANDROID_KEY_PASSWORD}"
           umask 077
-          keystore=$(mktemp "$RUNNER_TEMP/kakaoemoji-keystore.XXXXXX")
+          keystore=$(mktemp "$RUNNER_TEMP/dccon-gallery-keystore.XXXXXX")
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
 
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-            --out KakaoEMOJI.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$apksigner" verify KakaoEMOJI.apk
+            --out DcconGallery.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$apksigner" verify DcconGallery.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" KakaoEMOJI.apk \
+          gh release create "$GITHUB_REF_NAME" DcconGallery.apk \
             --verify-tag --generate-notes

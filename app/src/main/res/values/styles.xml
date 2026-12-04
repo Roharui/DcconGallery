@@ -2,10 +2,32 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.DcconGallery" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
-        <item name="android:colorAccent">#315F51</item>
-        <item name="android:windowBackground">#F4F6F0</item>
+        <item name="android:colorAccent">@color/dcinside_blue</item>
+        <item name="android:windowBackground">#F5F6FA</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Theme.DcconGallery.Forest">
+        <item name="android:colorAccent">#315F51</item>
+        <item name="android:windowBackground">#F4F6F0</item>
+    </style>
+    <style name="Theme.DcconGallery.Ocean">
+        <item name="android:colorAccent">#245F86</item>
+        <item name="android:windowBackground">#EFF5FA</item>
+    </style>
+    <style name="Theme.DcconGallery.Lavender">
+        <item name="android:colorAccent">#66458A</item>
+        <item name="android:windowBackground">#F6F1FA</item>
+    </style>
+    <style name="Theme.DcconGallery.Dark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">#BCC7FF</item>
+        <item name="android:windowBackground">#171A27</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>

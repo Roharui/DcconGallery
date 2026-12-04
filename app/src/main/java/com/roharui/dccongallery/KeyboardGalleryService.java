@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
@@ -42,9 +42,11 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.Toast;
+import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class KeyboardGalleryService extends AccessibilityService {
     private static final int WINDOW_EVENTS = AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -61,7 +63,10 @@ public final class KeyboardGalleryService extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable refresh = this::refreshOverlay;
     private final SharedPreferences.OnSharedPreferenceChangeListener settingsChanged =
-            (preferences, key) -> refreshSettings();
+            (preferences, key) -> {
+                if (AppTheme.KEY.equals(key)) clearOverlay();
+                refreshSettings();
+            };
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) suspendOverlay();
@@ -69,6 +74,7 @@ public final class KeyboardGalleryService extends AccessibilityService {
         }
     };
     private final ExecutorService catalogue = Executors.newSingleThreadExecutor();
+    private final ExecutorService images = Executors.newSingleThreadExecutor();
     private WindowManager windows;
     private KeyboardGallerySettings settings;
     private Target target;
@@ -82,6 +88,9 @@ public final class KeyboardGalleryService extends AccessibilityService {
     private Region buttonPositions;
     private KeyboardGalleryPanel panel;
     private Rect panelBounds;
+    private AccessibilityNodeInfo selectedEditor;
+    private Future<?> pendingImage;
+    private int imageRequest;
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
@@ -332,14 +341,15 @@ public final class KeyboardGalleryService extends AccessibilityService {
     }
 
     private GalleryButton createButton() {
-        GalleryButton result = new GalleryButton(KeyboardGallerySettings.themed(this));
+        AppTheme.Palette palette = AppTheme.colors(this);
+        GalleryButton result = new GalleryButton(palette.wrap(this));
         result.setPadding(dp(9), dp(9), dp(9), dp(9));
         result.setScaleType(ImageView.ScaleType.FIT_CENTER);
         GradientDrawable background = new GradientDrawable();
         background.setShape(GradientDrawable.OVAL);
-        background.setColor(GalleryActivity.GREEN);
+        background.setColor(palette.accent());
         result.setBackground(new RippleDrawable(ColorStateList.valueOf(0x48ffffff), background, null));
-        result.setColorFilter(GalleryActivity.WHITE);
+        result.setColorFilter(AppTheme.ON_ACCENT);
         result.setOnClickListener(view -> {
             if (panelBounds == null) showPanel();
             else hidePanel();
@@ -440,8 +450,10 @@ public final class KeyboardGalleryService extends AccessibilityService {
                 return;
             }
             if (panel == null) {
-                panel = new KeyboardGalleryPanel(KeyboardGallerySettings.themed(this),
-                        entry -> select(entry, false), entry -> select(entry, true));
+                AppTheme.Palette palette = AppTheme.colors(this);
+                panel = new KeyboardGalleryPanel(palette.wrap(this), palette,
+                        (first, second) -> select(first, second, false),
+                        entry -> select(null, entry, true));
             }
             if (place(panel, input.keyboard(), false)) {
                 panelBounds = new Rect(input.keyboard());
@@ -476,7 +488,7 @@ public final class KeyboardGalleryService extends AccessibilityService {
         }
     }
 
-    private void select(PhotoFiles.Entry entry, boolean share) {
+    private void select(PhotoFiles.Entry first, PhotoFiles.Entry entry, boolean share) {
         if (panelBounds == null) return;
         try (Input input = inspect()) {
             if (input == null || !input.target().equals(target) || !input.editor().refresh()
@@ -485,18 +497,49 @@ public final class KeyboardGalleryService extends AccessibilityService {
                 showError("입력란이 바뀌어 이미지 선택을 취소했습니다.");
                 return;
             }
-            panel.setStatus(null);
-            Uri uri = ClipboardPhotos.original(this, entry);
-            String mime = getContentResolver().getType(uri);
-            if (mime == null || !mime.startsWith("image/")) {
-                showError("저장된 이미지를 열 수 없습니다.");
+            selectedEditor = AccessibilityNodeInfo.obtain(input.editor());
+        }
+        int request = ++imageRequest;
+        int size = share ? 0 : settings.pasteImageSize();
+        panel.setPreparing(true);
+        pendingImage = images.submit(() -> {
+            ClipboardPhotos.Image prepared;
+            try {
+                prepared = ClipboardPhotos.prepare(this, first, entry, size);
+            } catch (IOException | RuntimeException error) {
+                if (!Thread.currentThread().isInterrupted()) {
+                    android.util.Log.w("Dccon", "Could not prepare clipboard image", error);
+                    main.post(() -> {
+                        if (request != imageRequest) return;
+                        finishPreparation();
+                        showError(getString(R.string.clipboard_image_failed));
+                    });
+                }
                 return;
             }
-            ClipData clip = new ClipData(entry.name(), new String[]{mime}, new ClipData.Item(uri));
+            main.post(() -> {
+                if (request == imageRequest) publishImage(first, entry, share, prepared);
+            });
+        });
+    }
+
+    private void publishImage(PhotoFiles.Entry first, PhotoFiles.Entry entry, boolean share,
+                              ClipboardPhotos.Image image) {
+        try (Input input = inspect()) {
+            boolean valid = input != null && input.target().equals(target)
+                    && input.editor().equals(selectedEditor) && input.editor().refresh()
+                    && usableEditor(input.editor(), input.target().packageName());
+            finishPreparation();
+            if (!valid) {
+                clearOverlay();
+                showError("입력란이 바뀌어 이미지 선택을 취소했습니다.");
+                return;
+            }
+            ClipData clip = image.clip(first == null ? entry.name() : getString(R.string.clipboard_image_pair));
             if (share) {
-                if (share(clip, mime, uri)) {
+                if (share(clip, image.mime(), image.uri())) {
                     hidePanel();
-                    recordUse(entry);
+                    recordUse(null, entry);
                 }
                 return;
             }
@@ -504,16 +547,16 @@ public final class KeyboardGalleryService extends AccessibilityService {
             boolean copied = copy(clip);
             boolean autoPaste = settings.autoPaste(input.target().packageName());
             boolean requested = copied && autoPaste && requestPaste(input);
-            if (copied) recordUse(entry);
+            if (copied) recordUse(first, entry);
             if (!requested && settings.shareOnFailure()) {
-                if (share(clip, mime, uri)) {
+                if (share(clip, image.mime(), image.uri())) {
                     hidePanel();
-                    if (!copied) recordUse(entry);
+                    if (!copied) recordUse(first, entry);
                 }
                 return;
             }
             if (!copied) {
-                showError("클립보드에 복사할 수 없습니다. 이미지를 길게 눌러 공유해 주세요.");
+                showError("클립보드에 복사할 수 없습니다. 이미지를 길게 누른 뒤 공유를 선택해 주세요.");
                 return;
             }
 
@@ -522,10 +565,19 @@ public final class KeyboardGalleryService extends AccessibilityService {
             } else if (autoPaste) {
                 showError("자동 붙여넣기에 실패했습니다. 직접 붙여넣거나 이미지를 공유하세요.");
             } else if (!settings.autoReturn()) {
-                panel.setStatus("입력란에서 직접 붙여넣거나 이미지를 길게 눌러 공유하세요.");
+                panel.setStatus("입력란에서 직접 붙여넣을 수 있습니다.");
             }
             if (settings.autoReturn()) hidePanel();
         }
+    }
+
+    private void finishPreparation() {
+        pendingImage = null;
+        if (selectedEditor != null) {
+            selectedEditor.recycle();
+            selectedEditor = null;
+        }
+        panel.setPreparing(false);
     }
 
     private boolean copy(ClipData clip) {
@@ -572,10 +624,10 @@ public final class KeyboardGalleryService extends AccessibilityService {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
-    private void recordUse(PhotoFiles.Entry entry) {
+    private void recordUse(PhotoFiles.Entry first, PhotoFiles.Entry entry) {
         catalogue.execute(() -> {
             try {
-                new PhotoFiles(this).recordTap(entry.path());
+                new PhotoFiles(this).recordTap(entry.path(), first == null ? null : first.path());
             } catch (android.database.sqlite.SQLiteException error) {
                 android.util.Log.w("Dccon", "Could not update favorites", error);
             }
@@ -584,6 +636,11 @@ public final class KeyboardGalleryService extends AccessibilityService {
 
     private void hidePanel() {
         if (panelBounds == null) return;
+        if (pendingImage != null) {
+            imageRequest++;
+            pendingImage.cancel(true);
+            finishPreparation();
+        }
         removeOverlay(panel);
         panelBounds = null;
         updateButton();
@@ -633,6 +690,7 @@ public final class KeyboardGalleryService extends AccessibilityService {
     @Override public void onDestroy() {
         disconnect();
         catalogue.shutdown();
+        images.shutdownNow();
         super.onDestroy();
     }
 

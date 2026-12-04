@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.content.ContentValues;
 import android.content.Context;
@@ -132,10 +132,10 @@ final class PhotoFiles {
         notifyCatalogueChanged();
     }
 
-    void recordTap(String path) {
+    void recordTap(String path, String pairedPath) {
         try (SQLiteDatabase db = catalogue.getWritableDatabase()) {
-            db.execSQL("UPDATE photos SET taps = taps + 1, last_tap = ? WHERE path = ? AND parent <> ''",
-                    new Object[]{System.currentTimeMillis(), path});
+            db.execSQL("UPDATE photos SET taps = taps + 1, last_tap = ? WHERE path IN (?, ?) AND parent <> ''",
+                    new Object[]{System.currentTimeMillis(), path, pairedPath});
         }
         notifyCatalogueChanged();
     }

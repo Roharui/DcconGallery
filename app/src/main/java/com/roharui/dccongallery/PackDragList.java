@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.annotation.SuppressLint;
 import android.content.ClipData;

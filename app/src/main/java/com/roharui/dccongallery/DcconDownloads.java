@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.content.Context;
 import android.database.sqlite.SQLiteException;

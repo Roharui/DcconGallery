@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;

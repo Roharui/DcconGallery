@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.roharui.kakaoemoji'
+    namespace 'com.roharui.dccongallery'
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.roharui.kakaoemoji'
+        applicationId 'com.roharui.dccongallery'
         minSdk 26
         targetSdk 36
         versionCode 33

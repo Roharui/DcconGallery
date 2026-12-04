@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -15,6 +15,7 @@ final class GifFrames {
     final int width;
     final int height;
     final int[] ends;
+    int playCount = 1;
     private final int background;
     private final List<Frame> frames = new ArrayList<>();
     private final int[] pixels;
@@ -40,6 +41,7 @@ final class GifFrames {
             int delay = 10;
             int elapsed = 0;
             while (elapsed < maxDuration) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("GIF 읽기가 중단되었습니다.");
                 int marker = input.readUnsignedByte();
                 if (marker == 0x3b) break;
                 if (marker == 0x21) {
@@ -53,6 +55,16 @@ final class GifFrames {
                         int index = input.readUnsignedByte();
                         transparent = (control & 1) != 0 ? index : -1;
                         if (input.readUnsignedByte() != 0) throw invalid();
+                    } else if (label == 0xff) {
+                        byte[] application = blocks(input);
+                        if (application.length >= 14 && application[11] == 1) {
+                            String identifier = new String(application, 0, 11,
+                                    java.nio.charset.StandardCharsets.US_ASCII);
+                            if (identifier.equals("NETSCAPE2.0") || identifier.equals("ANIMEXTS1.0")) {
+                                int repeats = (application[12] & 255) | ((application[13] & 255) << 8);
+                                playCount = repeats == 0 ? 0 : Math.min(65535, repeats + 1);
+                            }
+                        }
                     } else {
                         skipBlocks(input);
                     }
@@ -72,6 +84,7 @@ final class GifFrames {
                 if (codeSize < 2 || codeSize > 8) throw invalid();
                 frames.add(new Frame(x, y, w, h, (imageFlags & 64) != 0, colors,
                         transparent, disposal, delay, codeSize, blocks(input)));
+                if (elapsed > Integer.MAX_VALUE / 10 - delay) throw invalid();
                 elapsed += delay;
                 transparent = -1;
                 disposal = 0;

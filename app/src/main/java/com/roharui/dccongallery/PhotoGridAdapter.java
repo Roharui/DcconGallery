@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -41,6 +41,7 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
     private final int tileHeight;
     private final int tileColor;
     private final int stageColor;
+    private final int selectedColor;
     private final boolean animateGifs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
@@ -55,16 +56,11 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
         notifyDataSetChanged();
     }
 
-    PhotoGridAdapter(GalleryActivity activity) {
-        this(activity, 126, GalleryActivity.WHITE, GalleryActivity.PALE, true);
+    PhotoGridAdapter(Context context, int tileHeight, AppTheme.Palette palette, boolean animateGifs) {
+        this(context, tileHeight, palette.card(), palette.pale(), palette.accent(), animateGifs, null);
     }
 
-    PhotoGridAdapter(Context context, int tileHeight, int tileColor, int stageColor,
-                     boolean animateGifs) {
-        this(context, tileHeight, tileColor, stageColor, animateGifs, null);
-    }
-
-    private PhotoGridAdapter(Context context, int tileHeight, int tileColor, int stageColor,
+    private PhotoGridAdapter(Context context, int tileHeight, int tileColor, int stageColor, int selectedColor,
                              boolean animateGifs, LruCache<Key, Bitmap> sharedCache) {
         ownsCache = sharedCache == null;
         cache = ownsCache ? new LruCache<>(12 * 1024 * 1024) {
@@ -76,11 +72,12 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
         this.tileHeight = tileHeight;
         this.tileColor = tileColor;
         this.stageColor = stageColor;
+        this.selectedColor = selectedColor;
         this.animateGifs = animateGifs;
     }
 
     PhotoGridAdapter preview() {
-        return new PhotoGridAdapter(context, tileHeight, tileColor, stageColor, false, cache);
+        return new PhotoGridAdapter(context, tileHeight, tileColor, stageColor, selectedColor, false, cache);
     }
 
     private int dp(int value) {
@@ -131,7 +128,7 @@ final class PhotoGridAdapter extends BaseAdapter implements AutoCloseable {
             entry = item;
             loaded = false;
             boolean selected = item.path().equals(selectedPath);
-            setBackgroundColor(selected ? GalleryActivity.GREEN : tileColor);
+            setBackgroundColor(selected ? selectedColor : tileColor);
             setSelected(selected);
             setContentDescription(item.name());
             image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);

@@ -12,7 +12,7 @@
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
-        android:icon="@drawable/ic_photos"
+        android:icon="@drawable/ic_dumpling"
         android:label="@string/app_name"
         android:theme="@style/Theme.DcconGallery">
         <activity
@@ -23,6 +23,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title" />
 
         <service
             android:name=".KeyboardGalleryService"

@@ -1,4 +1,4 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -9,7 +9,7 @@ final class WebpAnimation {
     private final int height;
     private boolean alpha;
 
-    WebpAnimation(RandomAccessFile output, int width, int height) throws IOException {
+    WebpAnimation(RandomAccessFile output, int width, int height, int playCount) throws IOException {
         this.output = output;
         this.width = width;
         this.height = height;
@@ -23,7 +23,7 @@ final class WebpAnimation {
         little(height - 1, 3);
         chunk("ANIM", 6);
         little(0, 4);
-        little(0, 2); // Repeat indefinitely.
+        little(playCount, 2);
     }
 
     void frame(byte[] data, int durationMs) throws IOException {

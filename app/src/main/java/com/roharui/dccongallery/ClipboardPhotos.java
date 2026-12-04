@@ -1,6 +1,7 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.content.ContentProvider;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
@@ -8,6 +9,9 @@ import android.database.MatrixCursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
@@ -19,50 +23,76 @@ import java.io.FileOutputStream;
 import java.util.UUID;
 
 public final class ClipboardPhotos extends ContentProvider {
+    record Image(Uri uri, String mime) {
+        ClipData clip(CharSequence label) {
+            return new ClipData(label, new String[]{mime}, new ClipData.Item(uri));
+        }
+    }
+
     private static File directory(Context context) {
         return new File(context.getCacheDir(), "clipboard-photos");
     }
 
-    static Uri original(Context context, PhotoFiles.Entry entry) {
+    private static Uri original(Context context, PhotoFiles.Entry entry) {
         int slash = entry.path().indexOf('/');
         return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".clipboard")
                 .appendPath("original").appendPath(entry.path().substring(0, slash))
                 .appendPath(entry.path().substring(slash + 1)).build();
     }
 
-    static Uri copyPair(Context context, PhotoFiles.Entry first, PhotoFiles.Entry second) throws IOException {
+    static Image prepare(Context context, PhotoFiles.Entry first, PhotoFiles.Entry second, int size)
+            throws IOException {
         PhotoFiles photos = new PhotoFiles(context);
-        boolean leftGif = "image/gif".equals(first.mime());
-        boolean rightGif = "image/gif".equals(second.mime());
-        if (leftGif || rightGif) {
-            File target = target(context, "webp");
-            try {
-                GifPair.write(photos.image(first.path()), leftGif, photos.image(second.path()), rightGif, target);
-                return uri(context, target);
-            } catch (IOException error) {
-                target.delete();
-                throw error;
+        File left = photos.image((first == null ? second : first).path());
+        if (first == null && (size == 0 || longestSide(left) == size)) {
+            return new Image(original(context, second), second.mime());
+        }
+        File right = first == null ? null : photos.image(second.path());
+        try (AnimatedImages.Source a = new AnimatedImages.Source(left, right != null);
+             AnimatedImages.Source b = right == null ? null : new AnimatedImages.Source(right, true)) {
+            if (a.animated() || (b != null && b.animated())) {
+                return renderAnimation(context, a, b, size);
             }
         }
+        return renderStill(context, left, right, size);
+    }
+
+    private static Image renderAnimation(Context context, AnimatedImages.Source left, AnimatedImages.Source right,
+                                         int size)
+            throws IOException {
+        File target = target(context, "webp");
+        try {
+            AnimatedImages.write(left, right, size, target);
+            return new Image(uri(context, target), "image/webp");
+        } catch (IOException | RuntimeException error) {
+            target.delete();
+            throw error;
+        }
+    }
+
+    private static Image renderStill(Context context, File first, File second, int size) throws IOException {
         Bitmap left = null;
         Bitmap right = null;
         Bitmap combined = null;
         File target = target(context, "png");
         try {
-            left = decode(photos.image(first.path()));
-            right = decode(photos.image(second.path()));
-            int height = Math.max(left.getHeight(), right.getHeight());
-            combined = Bitmap.createBitmap(left.getWidth() + right.getWidth(), height, Bitmap.Config.ARGB_8888);
+            left = decode(first);
+            right = second == null ? null : decode(second);
+            Point a = dimensions(left.getWidth(), left.getHeight(), size);
+            Point b = right == null ? new Point() : dimensions(right.getWidth(), right.getHeight(), size);
+            int height = Math.max(a.y, b.y);
+            combined = Bitmap.createBitmap(a.x + b.x, height, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(combined);
-            canvas.drawBitmap(left, 0, (height - left.getHeight()) / 2f, null);
-            canvas.drawBitmap(right, left.getWidth(), (height - right.getHeight()) / 2f, null);
+            Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+            draw(canvas, left, 0, (height - a.y) / 2, a, paint);
+            if (right != null) draw(canvas, right, a.x, (height - b.y) / 2, b, paint);
             try (FileOutputStream output = new FileOutputStream(target)) {
                 if (!combined.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                    throw new IOException("합친 사진을 저장할 수 없습니다.");
+                    throw new IOException("사진을 저장할 수 없습니다.");
                 }
             }
-            return uri(context, target);
-        } catch (IOException error) {
+            return new Image(uri(context, target), "image/png");
+        } catch (IOException | RuntimeException error) {
             target.delete();
             throw error;
         } finally {
@@ -72,10 +102,30 @@ public final class ClipboardPhotos extends ContentProvider {
         }
     }
 
-    static Bitmap decode(File file) throws IOException {
+    private static int longestSide(File file) {
+        BitmapFactory.Options bounds = bounds(file);
+        return Math.max(bounds.outWidth, bounds.outHeight);
+    }
+
+    private static BitmapFactory.Options bounds(File file) {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getPath(), options);
+        return options;
+    }
+
+    static Point dimensions(int width, int height, int size) {
+        if (size == 0) return new Point(width, height);
+        float scale = (float) size / Math.max(width, height);
+        return new Point(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
+    }
+
+    static void draw(Canvas canvas, Bitmap image, int x, int y, Point size, Paint paint) {
+        canvas.drawBitmap(image, null, new Rect(x, y, x + size.x, y + size.y), paint);
+    }
+
+    static Bitmap decode(File file) throws IOException {
+        BitmapFactory.Options options = bounds(file);
         options.inJustDecodeBounds = false;
         options.inSampleSize = 1;
         while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1536) {

@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'KakaoEMOJI'
+rootProject.name = '디시콘 보관함'
 include ':app'

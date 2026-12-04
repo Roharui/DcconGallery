@@ -1,6 +1,7 @@
-package com.roharui.kakaoemoji;
+package com.roharui.dccongallery;
 
 import android.app.AlertDialog;
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
@@ -8,14 +9,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.content.res.Configuration;
 import android.graphics.PointF;
 import android.graphics.drawable.Drawable;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,7 +27,6 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,6 +45,9 @@ final class KeyboardGallerySettings {
     private static final String BUTTON_X = "button_x";
     private static final String BUTTON_Y = "button_y";
     private static final String SIZE = "size";
+    private static final String PASTE_IMAGE_SIZE = "paste_image_size";
+    private static final int DEFAULT_PASTE_IMAGE_SIZE = 128;
+    private static final int[] PASTE_IMAGE_SIZES = {0, 96, 128, 160, 192, 256, 384};
     private static final String AUTO_RETURN = "auto_return";
     private static final String DISPLAY_APPS = "display_apps";
     private static final String AUTO_PASTE = "auto_paste";
@@ -72,6 +73,7 @@ final class KeyboardGallerySettings {
     }
 
     int buttonSize() { return SIZE_DP[preferences.getInt(SIZE, 1)]; }
+    int pasteImageSize() { return preferences.getInt(PASTE_IMAGE_SIZE, DEFAULT_PASTE_IMAGE_SIZE); }
     boolean autoReturn() { return preferences.getBoolean(AUTO_RETURN, true); }
     boolean showsIn(String name) { return packages(DISPLAY_APPS).contains(name); }
     boolean autoPaste(String name) { return packages(AUTO_PASTE).contains(name); }
@@ -81,36 +83,27 @@ final class KeyboardGallerySettings {
         return preferences.getStringSet(key, java.util.Collections.emptySet());
     }
 
-    static Context themed(Context context) {
-        return new ContextThemeWrapper(context, dark(context)
-                ? android.R.style.Theme_Material_NoActionBar : R.style.Theme_DcconGallery);
-    }
-
-    static boolean dark(Context context) {
-        return (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-    }
-
     static int dp(Context context, int value) {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
-    static void show(GalleryActivity activity) {
-        new KeyboardGallerySettings(activity).showDialog(activity);
+    void addImageOptions(LinearLayout content) {
+        Context context = content.getContext();
+        Button size = addButton(content, null, null);
+        Runnable updateValue = () -> size.setText(context.getString(R.string.settings_image_size_value,
+                context.getString(R.string.paste_image_size), pasteSizeLabel(context, pasteImageSize())));
+        updateValue.run();
+        size.setOnClickListener(view -> choosePasteImageSize(context, updateValue));
     }
 
-    private void showDialog(GalleryActivity activity) {
-        Context context = themed(activity);
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        int padding = dp(context, 20);
-        content.setPadding(padding, dp(context, 8), padding, padding);
+    void addKeyboardOptions(Activity activity, LinearLayout content) {
+        Context context = content.getContext();
 
+        addSwitch(content, "키보드 이미지 보관함 사용", ENABLED, enabled());
         TextView description = new TextView(context);
         description.setText(R.string.keyboard_gallery_access_description);
-        description.setPadding(0, 0, 0, dp(context, 12));
+        description.setPadding(0, 0, 0, dp(context, 8));
         content.addView(description);
-        addSwitch(content, "키보드 이미지 보관함 사용", ENABLED, enabled());
         TextView serviceStatus = new TextView(context);
         serviceStatus.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addButton(content, "Android 접근성 설정 열기", () -> {
@@ -121,9 +114,11 @@ final class KeyboardGallerySettings {
             }
         });
         content.addView(serviceStatus);
+        Runnable updateStatus = () -> serviceStatus.setText(serviceEnabled(context)
+                ? "접근성 서비스 사용 중" : "접근성 서비스 권한이 필요합니다.");
+        updateStatus.run();
         content.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
-            if (focused) serviceStatus.setText(serviceEnabled(context)
-                    ? "접근성 서비스 사용 중" : "접근성 서비스 권한이 필요합니다.");
+            if (focused) updateStatus.run();
         });
         addButton(content, "플로팅 버튼 위치", () -> choose(context, "플로팅 버튼 위치",
                 new String[]{"키보드 위 오른쪽", "키보드 위 왼쪽"},
@@ -141,13 +136,8 @@ final class KeyboardGallerySettings {
                 shareOnFailure() ? 1 : 0, SHARE_ON_FAILURE));
         TextView tip = new TextView(context);
         tip.setText(R.string.keyboard_gallery_controls_hint);
-        tip.setPadding(0, dp(context, 8), 0, 0);
+        tip.setPadding(0, dp(context, 8), 0, dp(context, 8));
         content.addView(tip);
-
-        ScrollView scroll = new ScrollView(context);
-        scroll.addView(content);
-        new AlertDialog.Builder(context).setTitle(R.string.keyboard_gallery_title)
-                .setView(scroll).setPositiveButton("닫기", null).show();
     }
 
     private static boolean serviceEnabled(Context context) {
@@ -168,13 +158,17 @@ final class KeyboardGallerySettings {
         parent.addView(toggle);
     }
 
-    private static void addButton(LinearLayout parent, String label, Runnable action) {
+    static Button addButton(LinearLayout parent, String label, Runnable action) {
         Context context = parent.getContext();
-        Button button = new Button(context);
+        Button button = new Button(context, null, android.R.attr.borderlessButtonStyle);
         button.setText(label);
         button.setAllCaps(false);
-        button.setOnClickListener(view -> action.run());
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setMinHeight(dp(context, 48));
+        button.setPadding(0, dp(context, 8), 0, dp(context, 8));
+        if (action != null) button.setOnClickListener(view -> action.run());
         parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        return button;
     }
 
     private void choose(Context context, String title, String[] labels, int checked, String key) {
@@ -185,6 +179,29 @@ final class KeyboardGallerySettings {
                     else edit.putBoolean(key, index == 1);
                     if (LEFT.equals(key)) edit.remove(BUTTON_X).remove(BUTTON_Y);
                     edit.apply();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("취소", null).show();
+    }
+
+    private static String pasteSizeLabel(Context context, int size) {
+        return size == 0 ? context.getString(R.string.paste_image_size_original)
+                : context.getString(R.string.paste_image_size_pixels, size);
+    }
+
+    private void choosePasteImageSize(Context context, Runnable onChange) {
+        String[] labels = new String[PASTE_IMAGE_SIZES.length];
+        int current = pasteImageSize();
+        int checked = -1;
+        for (int i = 0; i < PASTE_IMAGE_SIZES.length; i++) {
+            int size = PASTE_IMAGE_SIZES[i];
+            labels[i] = pasteSizeLabel(context, size);
+            if (size == current) checked = i;
+        }
+        new AlertDialog.Builder(context).setTitle(R.string.paste_image_size)
+                .setSingleChoiceItems(labels, checked, (dialog, index) -> {
+                    preferences.edit().putInt(PASTE_IMAGE_SIZE, PASTE_IMAGE_SIZES[index]).apply();
+                    onChange.run();
                     dialog.dismiss();
                 })
                 .setNegativeButton("취소", null).show();
