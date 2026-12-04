@@ -42,7 +42,13 @@
     <string name="dccon_install">디시콘 설치</string>
     <string name="dccon_install_link">링크로 설치</string>
     <string name="dccon_search_hint">디시콘 이름</string>
-    <string name="dccon_search_initial">디시콘 이름으로 검색하세요.</string>
+    <string name="dccon_search_creator_hint">제작자 닉네임</string>
+    <string name="dccon_search_initial">디시콘 이름이나 제작자 닉네임으로 검색하세요.</string>
+    <string name="dccon_search_by_title">이름 검색</string>
+    <string name="dccon_search_by_creator">제작자 검색</string>
+    <string name="dccon_search_newest">최신순</string>
+    <string name="dccon_search_popular">인기순</string>
+    <string name="dccon_search_more">더 보기</string>
     <string name="dccon_search_loading">디시콘 검색 중…</string>
     <string name="dccon_search_empty">검색 결과가 없습니다.</string>
     <string name="dccon_search_retry">검색을 다시 시도해 주세요.</string>

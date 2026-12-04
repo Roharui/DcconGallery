@@ -48,13 +48,29 @@ final class DcconDownload {
     record Result(String id, String title, String seller, String thumbnail) {}
     record SearchPage(List<Result> results, boolean hasMore) {}
 
-    static SearchPage search(String query, int page) throws IOException {
-        String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
-        byte[] response = request(SITE + "new/" + page + "/title/" + encoded, null, 1024 * 1024);
-        return parseSearch(new String(response, StandardCharsets.UTF_8), page);
+    enum SearchOrder {
+        NEWEST("new"), POPULAR("hot");
+
+        private final String path;
+        SearchOrder(String path) { this.path = path; }
     }
 
-    private static SearchPage parseSearch(String html, int page) throws IOException {
+    enum SearchField {
+        TITLE("title"), CREATOR("nick_name");
+
+        private final String path;
+        SearchField(String path) { this.path = path; }
+    }
+
+    static SearchPage search(String query, int page, SearchOrder order, SearchField field) throws IOException {
+        String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
+        String path = order.path + "/" + page + "/" + field.path + "/" + encoded;
+        byte[] response = request(SITE + path, null, 1024 * 1024);
+        String nextPath = "/" + order.path + "/" + (page + 1) + "/" + field.path + "/";
+        return parseSearch(new String(response, StandardCharsets.UTF_8), nextPath);
+    }
+
+    private static SearchPage parseSearch(String html, String nextPath) throws IOException {
         // A no-results response also contains an unrelated popular-pack list.
         if (NO_RESULTS.matcher(html).find()) return new SearchPage(Collections.emptyList(), false);
 
@@ -68,7 +84,7 @@ final class DcconDownload {
             if (!title.isEmpty()) results.add(new Result(row.group(1), title, text(SELLER, body), text(THUMBNAIL, body)));
         }
         if (results.isEmpty()) throw new IOException("디시콘 검색 목록을 읽을 수 없습니다.");
-        return new SearchPage(results, html.contains("/new/" + (page + 1) + "/title/"));
+        return new SearchPage(results, html.contains(nextPath));
     }
 
     private static String text(Pattern pattern, String body) {

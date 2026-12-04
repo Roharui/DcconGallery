@@ -26,6 +26,8 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -36,6 +38,7 @@ import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.IOException;
@@ -48,6 +51,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
 
 public final class GalleryActivity extends Activity {
@@ -784,7 +788,6 @@ public final class GalleryActivity extends Activity {
         private final LinearLayout form = column();
         private final EditText query = new EditText(GalleryActivity.this);
         private final TextView status = label("", 13, palette.muted(), false);
-        private final Button more = button("더 보기", false);
         private final ListView list = new ListView(GalleryActivity.this);
         private final Set<String> shown = new HashSet<>();
         private final Handler ui = new Handler(Looper.getMainLooper());
@@ -794,7 +797,15 @@ public final class GalleryActivity extends Activity {
         private final LruCache<String, Bitmap> thumbnailCache = new LruCache<>(40);
         private final ArrayAdapter<DcconDownload.Result> results = new ArrayAdapter<>(
                 GalleryActivity.this, android.R.layout.simple_list_item_2) {
+            @Override public int getCount() { return super.getCount() + (nextPage > 0 ? 1 : 0); }
+            @Override public int getViewTypeCount() { return 2; }
+            @Override public int getItemViewType(int position) { return position < super.getCount() ? 0 : 1; }
+            @Override public DcconDownload.Result getItem(int position) {
+                return position < super.getCount() ? super.getItem(position) : null;
+            }
+
             @Override public View getView(int position, View recycled, ViewGroup parent) {
+                if (getItemViewType(position) == 1) return moreRow(recycled);
                 SearchResultRow row = recycled instanceof SearchResultRow existing ? existing : new SearchResultRow();
                 row.bind(getItem(position));
                 return row;
@@ -803,11 +814,29 @@ public final class GalleryActivity extends Activity {
         private AlertDialog dialog;
         private Future<?> pending;
         private String submitted = "";
+        private DcconDownload.SearchOrder order = DcconDownload.SearchOrder.NEWEST;
+        private DcconDownload.SearchField field = DcconDownload.SearchField.TITLE;
         private int nextPage;
         private int searchGeneration;
 
         void show() {
             form.setPadding(dp(22), dp(6), dp(22), dp(10));
+            LinearLayout filters = row();
+            filters.addView(searchFilter(R.string.dccon_search_by_title, R.string.dccon_search_by_creator, index -> {
+                DcconDownload.SearchField selected = DcconDownload.SearchField.values()[index];
+                if (field == selected) return;
+                field = selected;
+                query.setHint(field == DcconDownload.SearchField.TITLE
+                        ? R.string.dccon_search_hint : R.string.dccon_search_creator_hint);
+                queueSearch(query.getText().toString().trim(), true);
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+            filters.addView(searchFilter(R.string.dccon_search_newest, R.string.dccon_search_popular, index -> {
+                DcconDownload.SearchOrder selected = DcconDownload.SearchOrder.values()[index];
+                if (order == selected) return;
+                order = selected;
+                queueSearch(query.getText().toString().trim(), true);
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+            form.addView(filters, new LinearLayout.LayoutParams(-1, -2));
             query.setSingleLine(true);
             query.setInputType(InputType.TYPE_CLASS_TEXT);
             query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -827,7 +856,7 @@ public final class GalleryActivity extends Activity {
             query.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
-                    queueSearch(text.toString().trim());
+                    queueSearch(text.toString().trim(), false);
                 }
                 @Override public void afterTextChanged(Editable text) {}
             });
@@ -843,9 +872,6 @@ public final class GalleryActivity extends Activity {
             resultPane.addView(status, new FrameLayout.LayoutParams(-1, -1));
             resultPane.addView(list, new FrameLayout.LayoutParams(-1, -1));
             form.addView(resultPane, new LinearLayout.LayoutParams(-1, height, 1));
-            more.setVisibility(View.GONE);
-            more.setOnClickListener(view -> load(nextPage));
-            form.addView(more, new LinearLayout.LayoutParams(-1, -2));
 
             status.setText(R.string.dccon_search_initial);
             dialog = new AlertDialog.Builder(GalleryActivity.this)
@@ -865,14 +891,41 @@ public final class GalleryActivity extends Activity {
             dialog.show();
         }
 
-        private void queueSearch(String term) {
-            if (submitted.equals(term)) return;
+        private Spinner searchFilter(int first, int second, IntConsumer choose) {
+            Spinner filter = new Spinner(GalleryActivity.this, Spinner.MODE_DROPDOWN);
+            ArrayAdapter<String> options = new ArrayAdapter<>(GalleryActivity.this,
+                    android.R.layout.simple_spinner_item, new String[]{getString(first), getString(second)});
+            options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            filter.setAdapter(options);
+            filter.setMinimumHeight(dp(44));
+            filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    choose.accept(position);
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+            });
+            return filter;
+        }
+
+        private Button moreRow(View recycled) {
+            Button more = recycled instanceof Button existing ? existing : button("", false);
+            more.setLayoutParams(new AbsListView.LayoutParams(-1, -2));
+            more.setText(pending == null ? R.string.dccon_search_more : R.string.dccon_search_loading);
+            more.setEnabled(pending == null);
+            more.setOnClickListener(view -> {
+                if (nextPage > 0 && pending == null) load(nextPage);
+            });
+            return more;
+        }
+
+        private void queueSearch(String term, boolean filtersChanged) {
+            if (!filtersChanged && submitted.equals(term)) return;
             submitted = term;
             searchGeneration++;
             if (pending != null) pending.cancel(true);
+            pending = null;
             ui.removeCallbacks(firstPage);
             nextPage = 0;
-            more.setVisibility(View.GONE);
             shown.clear();
             results.setNotifyOnChange(false);
             results.clear();
@@ -890,12 +943,13 @@ public final class GalleryActivity extends Activity {
         private void load(int page) {
             int request = ++searchGeneration;
             String term = submitted;
+            DcconDownload.SearchOrder requestedOrder = order;
+            DcconDownload.SearchField requestedField = field;
             if (pending != null) pending.cancel(true);
-            more.setVisibility(View.GONE);
             status.setText(R.string.dccon_search_loading);
             pending = searches.submit(() -> {
                 try {
-                    DcconDownload.SearchPage found = DcconDownload.search(term, page);
+                    DcconDownload.SearchPage found = DcconDownload.search(term, page, requestedOrder, requestedField);
                     runOnUiThread(() -> {
                         if (isDestroyed() || !dialog.isShowing() || request != searchGeneration) return;
                         pending = null;
@@ -903,9 +957,8 @@ public final class GalleryActivity extends Activity {
                         for (DcconDownload.Result result : found.results()) {
                             if (shown.add(result.id())) results.add(result);
                         }
-                        results.notifyDataSetChanged();
                         nextPage = found.hasMore() ? page + 1 : 0;
-                        more.setVisibility(nextPage == 0 ? View.GONE : View.VISIBLE);
+                        results.notifyDataSetChanged();
                         status.setText(R.string.dccon_search_empty);
                     });
                 } catch (IOException error) {
@@ -913,11 +966,12 @@ public final class GalleryActivity extends Activity {
                         if (isDestroyed() || !dialog.isShowing() || request != searchGeneration) return;
                         pending = null;
                         status.setText(R.string.dccon_search_retry);
-                        more.setVisibility(page == 1 ? View.GONE : View.VISIBLE);
+                        results.notifyDataSetChanged();
                         showError(error.getMessage() == null ? getString(R.string.dccon_search_failed) : error.getMessage());
                     });
                 }
             });
+            if (page > 1) results.notifyDataSetChanged();
         }
         void updateVisibleDownloads(String id) {
             for (int i = 0; i < list.getChildCount(); i++) {
@@ -928,7 +982,7 @@ public final class GalleryActivity extends Activity {
             }
         }
 
-        private final class SearchResultRow extends LinearLayout {
+        private final class SearchResultRow extends FrameLayout {
             private final ImageView preview;
             private final TextView title;
             private final TextView seller;
@@ -939,17 +993,21 @@ public final class GalleryActivity extends Activity {
 
             SearchResultRow() {
                 super(GalleryActivity.this);
-                setGravity(Gravity.CENTER_VERTICAL);
+                int previewSize = dp(48);
+                int buttonSize = dp(44);
+                setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
                 setMinimumHeight(dp(62));
                 setPadding(0, dp(4), 0, dp(4));
                 preview = new ImageView(GalleryActivity.this);
                 preview.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
                 preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 preview.setBackground(background(palette.pale(), 8));
-                addView(preview, new LayoutParams(dp(48), dp(48)));
+                addView(preview, new LayoutParams(previewSize, previewSize, Gravity.START | Gravity.CENTER_VERTICAL));
                 LinearLayout labels = column();
-                LayoutParams labelsSize = new LayoutParams(0, -2, 1);
-                labelsSize.setMarginStart(dp(12));
+                LayoutParams labelsSize = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER_VERTICAL);
+                labelsSize.setMarginStart(previewSize + dp(12));
+                labelsSize.setMarginEnd(buttonSize + dp(8));
                 addView(labels, labelsSize);
                 title = label("", 15, palette.ink(), true);
                 title.setMaxLines(2);
@@ -969,9 +1027,7 @@ public final class GalleryActivity extends Activity {
                 download.setBackground(new android.graphics.drawable.RippleDrawable(
                         android.content.res.ColorStateList.valueOf(palette.ripple()), background(palette.pale(), 12), null));
                 download.setOnClickListener(view -> downloads.enqueue(boundId));
-                LayoutParams downloadSize = new LayoutParams(dp(44), dp(44));
-                downloadSize.setMarginStart(dp(8));
-                addView(download, downloadSize);
+                addView(download, new LayoutParams(buttonSize, buttonSize, Gravity.END | Gravity.CENTER_VERTICAL));
             }
 
             void updateDownload() {
