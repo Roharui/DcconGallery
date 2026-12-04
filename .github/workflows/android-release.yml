@@ -1,6 +1,7 @@
 name: Android release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -30,10 +31,23 @@ jobs:
         with:
           packages: 'platforms;android-36 build-tools;36.0.0'
 
-      - name: Build release APK
-        run: bash gradlew --no-daemon :app:assembleRelease
+      - name: Build universal and ABI-specific APKs
+        run: bash gradlew --no-daemon -PsplitAbis=true :app:assembleRelease
 
-      - name: Sign and verify APK
+      - name: Verify tag and APK versions agree
+        if: github.ref_type == 'tag'
+        run: |
+          python3 - "$GITHUB_REF_NAME" <<'PY'
+          import json
+          import sys
+
+          with open("app/build/outputs/apk/release/output-metadata.json") as metadata:
+              apks = json.load(metadata)["elements"]
+          if len(apks) != 5 or {apk["versionName"] for apk in apks} != {sys.argv[1].removeprefix("v")}:
+              sys.exit("Expected five APKs whose versionName matches the release tag")
+          PY
+
+      - name: Sign and verify APKs
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -50,14 +64,29 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
 
           apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
-          "$apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-            --out DcconGallery.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$apksigner" verify DcconGallery.apk
+          mkdir -p dist
+          for abi in universal armeabi-v7a arm64-v8a x86 x86_64; do
+            suffix="-$abi"
+            if [ "$abi" = universal ]; then suffix=""; fi
+            apk="dist/DcconGallery${suffix}.apk"
+            "$apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$apk" "app/build/outputs/apk/release/app-$abi-release-unsigned.apk"
+            "$apksigner" verify "$apk"
+          done
+
+      - name: Upload APKs from manual build
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DcconGallery-APKs
+          path: dist/*.apk
+          if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" DcconGallery.apk \
+          gh release create "$GITHUB_REF_NAME" dist/*.apk \
             --verify-tag --generate-notes

@@ -4,9 +4,13 @@
 
 ## 설치
 
-Android 8.0(API 26) 이상에서 사용할 수 있습니다. 새 버전의 설치 파일 `DcconGallery.apk`는 [GitHub Releases](https://github.com/Roharui/DcconGallery/releases)에서 받을 수 있습니다.
+Android 8.0(API 26) 이상에서 사용할 수 있습니다. [GitHub Releases](https://github.com/Roharui/DcconGallery/releases)에서 범용 설치 파일 `DcconGallery.apk`를 받을 수 있습니다. CPU 아키텍처별 설치 파일은 파일 이름에 `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`가 표시됩니다.
 
 이전 설치본이 있는 기기에서는 별도 앱으로 설치됩니다. 저장한 디시콘과 설정은 이전 설치본에 남습니다.
+
+**설정 → 앱 정보 → 업데이트 확인**에서 설치된 버전과 GitHub의 최신 정식 릴리스를 비교할 수 있습니다. 업데이트가 있으면 기기에 맞는 APK 다운로드를 브라우저에서 열 수 있습니다.
+
+기존 설치본을 업데이트하려면 설치본과 새 APK의 서명 키가 같아야 합니다. GitHub Releases에서 설치한 앱은 같은 릴리스 채널의 APK로 업데이트하세요.
 
 ## 사용법
 
@@ -43,3 +47,5 @@ JDK 17과 Android SDK Platform 36이 필요합니다. 프로젝트 루트에서 
 ```
 
 디버그 APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다.
+
+범용 APK와 CPU 아키텍처별 APK를 함께 빌드하려면 `./gradlew -PsplitAbis=true :app:assembleRelease`를 실행하세요. GitHub Actions의 **Android release**를 수동 실행하면 서명된 APK를 실행 결과의 아티팩트로 받을 수 있습니다. `v버전` 형식의 태그를 푸시하면 앱의 `versionName`과 일치하는지 확인한 뒤 서명된 APK를 GitHub Releases에 게시합니다.

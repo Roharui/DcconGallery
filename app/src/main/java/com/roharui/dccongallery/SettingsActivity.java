@@ -1,21 +1,29 @@
 package com.roharui.dccongallery;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
-import android.app.AlertDialog;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toolbar;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class SettingsActivity extends Activity {
+    private final ExecutorService updateChecks = Executors.newSingleThreadExecutor();
+
     @Override protected void onCreate(Bundle state) {
         AppTheme.Palette palette = AppTheme.colors(this);
         setTheme(palette.style());
@@ -48,9 +56,70 @@ public final class SettingsActivity extends Activity {
         addThemeOption(addSection(content, R.string.settings_appearance, palette));
         settings.addImageOptions(addSection(content, R.string.settings_images, palette));
         settings.addKeyboardOptions(this, addSection(content, R.string.keyboard_gallery_title, palette));
+        addUpdateOption(addSection(content, R.string.settings_about, palette));
         setContentView(screen);
         applyInsets(screen);
         palette.applySystemBars(getWindow());
+    }
+
+    private void addUpdateOption(LinearLayout section) {
+        String current = BuildConfig.VERSION_NAME;
+        String label = getString(R.string.update_check_version, current);
+        Button check = KeyboardGallerySettings.addButton(section, label, null);
+        check.setOnClickListener(view -> {
+            check.setEnabled(false);
+            check.setText(R.string.update_check_pending);
+            updateChecks.execute(() -> {
+                try {
+                    ReleaseUpdates.Release release = ReleaseUpdates.latest(Build.SUPPORTED_ABIS);
+                    boolean newer = release != null && release.isNewerThan(current);
+                    runOnUiThread(() -> {
+                        if (!finishUpdateCheck(check, label)) return;
+                        if (newer) showUpdate(release, current);
+                        else showUpdateMessage(release == null ? R.string.update_check_no_release
+                                : R.string.update_check_current, current);
+                    });
+                } catch (IOException error) {
+                    runOnUiThread(() -> {
+                        if (finishUpdateCheck(check, label)) showUpdateMessage(R.string.update_check_failed);
+                    });
+                }
+            });
+        });
+    }
+
+    private boolean finishUpdateCheck(Button check, String label) {
+        if (isFinishing() || isDestroyed()) return false;
+        check.setText(label);
+        check.setEnabled(true);
+        return true;
+    }
+
+    private void showUpdate(ReleaseUpdates.Release release, String current) {
+        String download = release.downloadUrl();
+        new AlertDialog.Builder(this).setTitle(R.string.update_available)
+                .setMessage(getString(R.string.update_available_versions, current, release.tag()))
+                .setPositiveButton(download == null ? R.string.update_release_page : R.string.update_download,
+                        (dialog, which) -> openRelease(download == null ? release.pageUrl() : download))
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void openRelease(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException error) {
+            showUpdateMessage(R.string.update_browser_unavailable);
+        }
+    }
+
+    private void showUpdateMessage(int message, Object... values) {
+        new AlertDialog.Builder(this).setTitle(R.string.update_check)
+                .setMessage(getString(message, values)).setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    @Override protected void onDestroy() {
+        updateChecks.shutdownNow();
+        super.onDestroy();
     }
 
     private void addThemeOption(LinearLayout section) {
