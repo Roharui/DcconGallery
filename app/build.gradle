@@ -10,8 +10,8 @@ android {
         applicationId 'com.roharui.dccongallery'
         minSdk 26
         targetSdk 36
-        versionCode 33
-        versionName '3.5'
+        versionCode 34
+        versionName '4.0.0'
     }
 
     compileOptions {
